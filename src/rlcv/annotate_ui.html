@@ -43,7 +43,7 @@
   #savedot.saving { background: var(--c-heading); }
   #savedot.error { background: #f85149; }
 
-  #stage { flex: 1; overflow: auto; display: flex; justify-content: center; padding: 14px; }
+  #stage { flex: 1; overflow: auto; display: flex; justify-content: safe center; padding: 14px; }
   #cv { cursor: crosshair; border-radius: 4px; box-shadow: 0 2px 18px rgba(0,0,0,.5); }
   #empty { color: var(--dim); align-self: center; text-align: center; }
   kbd { background: var(--panel2); border: 1px solid var(--line); border-radius: 4px; padding: 0 5px; font-family: ui-monospace, monospace; font-size: 11px; }
@@ -62,6 +62,9 @@
     <div class="help">
       <table>
         <tr><td>drag</td><td>draw a region (drag inside: move, edges: resize)</td></tr>
+        <tr><td>⌘ scroll / pinch</td><td>zoom at cursor</td></tr>
+        <tr><td>+ / - / 0</td><td>zoom in / out / fit width</td></tr>
+        <tr><td>space + drag</td><td>pan (two-finger scroll also pans)</td></tr>
         <tr><td>n / p</td><td>next / previous page</td></tr>
         <tr><td>t or dbl-click</td><td>cycle type body → heading → meta → skip</td></tr>
         <tr><td>1 2 3 4</td><td>set type directly</td></tr>
@@ -102,6 +105,7 @@ let project = null;
 let cur = 0, sel = -1, drag = null, hover = -1;
 let img = new Image(), imgV = Date.now(), imgReady = false;
 let saveTimer = null;
+let zoom = 1, spaceDown = false, panDrag = null;
 
 const $ = id => document.getElementById(id);
 const cv = $("cv"), ctx = cv.getContext("2d");
@@ -173,9 +177,8 @@ function loadImage() {
 // ---------- canvas ----------
 function fit() {
   const stage = $("stage");
-  const maxW = stage.clientWidth - 28;
-  const scale = maxW / img.naturalWidth;
-  const w = Math.round(img.naturalWidth * scale), h = Math.round(img.naturalHeight * scale);
+  const w = Math.round((stage.clientWidth - 28) * zoom);
+  const h = Math.round(w * img.naturalHeight / img.naturalWidth);
   const dpr = window.devicePixelRatio || 1;
   cv.style.width = w + "px"; cv.style.height = h + "px";
   cv.width = w * dpr; cv.height = h * dpr;
@@ -183,6 +186,29 @@ function fit() {
   cv._w = w; cv._h = h;
 }
 window.addEventListener("resize", () => { if (imgReady) { fit(); draw(); } });
+
+// ---------- pan & zoom ----------
+function zoomAt(f, ax, ay) {
+  if (!imgReady) return;
+  const stage = $("stage");
+  const prev = zoom;
+  zoom = Math.min(8, Math.max(1, zoom * f));
+  if (zoom === prev) return;
+  const scale = zoom / prev;
+  const sx = stage.scrollLeft, sy = stage.scrollTop;
+  fit(); draw();
+  stage.scrollLeft = (sx + ax) * scale - ax;
+  stage.scrollTop = (sy + ay) * scale - ay;
+}
+
+$("stage").addEventListener("wheel", e => {
+  // pinch on a trackpad arrives as ctrl+wheel; plain two-finger scroll pans
+  // natively via the stage's own scrolling
+  if (!e.ctrlKey && !e.metaKey) return;
+  e.preventDefault();
+  const r = $("stage").getBoundingClientRect();
+  zoomAt(Math.exp(-e.deltaY * 0.01), e.clientX - r.left, e.clientY - r.top);
+}, { passive: false });
 
 function draw() {
   if (!imgReady) return;
@@ -256,6 +282,13 @@ function hitTest(px, py) {
 cv.addEventListener("pointerdown", e => {
   if (!imgReady) return;
   cv.setPointerCapture(e.pointerId);
+  if (spaceDown || e.button === 1) {   // space-drag or middle-drag: pan
+    const stage = $("stage");
+    panDrag = { x: e.clientX, y: e.clientY, sx: stage.scrollLeft, sy: stage.scrollTop };
+    cv.style.cursor = "grabbing";
+    e.preventDefault();
+    return;
+  }
   const [px, py] = pos(e);
   const hit = hitTest(px, py);
   if (hit) {
@@ -273,6 +306,12 @@ cv.addEventListener("pointerdown", e => {
 
 cv.addEventListener("pointermove", e => {
   if (!imgReady) return;
+  if (panDrag) {
+    const stage = $("stage");
+    stage.scrollLeft = panDrag.sx - (e.clientX - panDrag.x);
+    stage.scrollTop = panDrag.sy - (e.clientY - panDrag.y);
+    return;
+  }
   const [px, py] = pos(e);
   if (!drag) {
     const hit = hitTest(px, py);
@@ -301,6 +340,7 @@ cv.addEventListener("pointermove", e => {
 });
 
 cv.addEventListener("pointerup", () => {
+  if (panDrag) { panDrag = null; cv.style.cursor = spaceDown ? "grab" : "crosshair"; return; }
   if (!drag) return;
   const r = regions()[sel];
   if (drag.mode === "draw" && (r.w < 0.01 || r.h < 0.01)) {
@@ -351,10 +391,18 @@ $("b-rotate").onclick = rotate;
 $("b-detect").onclick = detect;
 
 // ---------- keyboard ----------
+document.addEventListener("keyup", e => {
+  if (e.key === " ") { spaceDown = false; if (!panDrag) cv.style.cursor = "crosshair"; }
+});
+
 document.addEventListener("keydown", e => {
   if (e.target.tagName === "INPUT" || e.metaKey || e.ctrlKey) return;
   const k = e.key;
-  if (k === "n" || k === "ArrowRight") { if (cur < project.pages.length - 1) { cur++; sel = -1; renderPageList(); loadImage(); } }
+  if (k === " ") { spaceDown = true; if (!panDrag) cv.style.cursor = "grab"; }
+  else if (k === "+" || k === "=") { const s = $("stage"); zoomAt(1.25, s.clientWidth / 2, s.clientHeight / 2); }
+  else if (k === "-" || k === "_") { const s = $("stage"); zoomAt(0.8, s.clientWidth / 2, s.clientHeight / 2); }
+  else if (k === "0") { zoom = 1; if (imgReady) { fit(); draw(); } }
+  else if (k === "n" || k === "ArrowRight") { if (cur < project.pages.length - 1) { cur++; sel = -1; renderPageList(); loadImage(); } }
   else if (k === "p" || k === "ArrowLeft") { if (cur > 0) { cur--; sel = -1; renderPageList(); loadImage(); } }
   else if (k === "t") cycleType();
   else if (k >= "1" && k <= "4") { if (sel >= 0) { regions()[sel].type = TYPES[+k - 1]; markDirty(); draw(); } }
