@@ -1,0 +1,386 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>rlcv annotate</title>
+<style>
+  :root {
+    --bg: #101317; --panel: #181c22; --panel2: #1f242c; --line: #2a313b;
+    --fg: #e6e9ec; --dim: #9aa3ad; --accent: #4f8ef7;
+    --c-body: #4f8ef7; --c-heading: #f5a524; --c-meta: #b47aea; --c-skip: #7b828c;
+  }
+  * { box-sizing: border-box; margin: 0; }
+  body { background: var(--bg); color: var(--fg); font: 13px/1.45 -apple-system, "SF Pro Text", sans-serif; height: 100vh; overflow: hidden; }
+  #app { display: grid; grid-template-columns: 270px 1fr; height: 100vh; }
+
+  aside { background: var(--panel); border-right: 1px solid var(--line); display: flex; flex-direction: column; overflow-y: auto; }
+  aside h1 { font-size: 15px; padding: 14px 14px 10px; }
+  aside h1 small { color: var(--dim); font-weight: 400; }
+  .meta { padding: 0 14px 12px; display: grid; gap: 6px; }
+  .meta input { background: var(--panel2); border: 1px solid var(--line); border-radius: 6px; color: var(--fg); padding: 6px 8px; font-size: 12.5px; width: 100%; }
+  .meta input:focus { outline: none; border-color: var(--accent); }
+  .meta label { color: var(--dim); font-size: 10.5px; text-transform: uppercase; letter-spacing: .05em; margin-bottom: -4px; }
+
+  #pages { border-top: 1px solid var(--line); flex: 1; }
+  .pageitem { padding: 8px 14px; cursor: pointer; display: flex; justify-content: space-between; gap: 8px; border-bottom: 1px solid #161a20; }
+  .pageitem:hover { background: var(--panel2); }
+  .pageitem.cur { background: #223047; }
+  .pageitem .kinds { color: var(--dim); font-size: 11.5px; white-space: nowrap; }
+  .pageitem .warn { color: var(--c-heading); }
+
+  .help { padding: 12px 14px 16px; border-top: 1px solid var(--line); color: var(--dim); font-size: 11.5px; }
+  .help table { border-collapse: collapse; width: 100%; }
+  .help td { padding: 1.5px 0; vertical-align: top; }
+  .help td:first-child { color: var(--fg); font-family: ui-monospace, monospace; white-space: nowrap; padding-right: 10px; }
+
+  main { display: flex; flex-direction: column; min-width: 0; }
+  #toolbar { display: flex; align-items: center; gap: 10px; padding: 8px 14px; background: var(--panel); border-bottom: 1px solid var(--line); }
+  #toolbar .title { font-weight: 600; }
+  #toolbar .spacer { flex: 1; }
+  .legend { display: flex; gap: 10px; color: var(--dim); font-size: 11.5px; }
+  .legend i { display: inline-block; width: 9px; height: 9px; border-radius: 2px; margin-right: 4px; }
+  button { background: var(--panel2); color: var(--fg); border: 1px solid var(--line); border-radius: 6px; padding: 5px 10px; font-size: 12px; cursor: pointer; }
+  button:hover { border-color: var(--accent); }
+  #savedot { width: 9px; height: 9px; border-radius: 50%; background: #3fb950; transition: background .2s; }
+  #savedot.saving { background: var(--c-heading); }
+  #savedot.error { background: #f85149; }
+
+  #stage { flex: 1; overflow: auto; display: flex; justify-content: center; padding: 14px; }
+  #cv { cursor: crosshair; border-radius: 4px; box-shadow: 0 2px 18px rgba(0,0,0,.5); }
+  #empty { color: var(--dim); align-self: center; text-align: center; }
+  kbd { background: var(--panel2); border: 1px solid var(--line); border-radius: 4px; padding: 0 5px; font-family: ui-monospace, monospace; font-size: 11px; }
+</style>
+
+<div id="app">
+  <aside>
+    <h1>rlcv <small id="projname"></small></h1>
+    <div class="meta">
+      <label>title</label><input id="m-title">
+      <label>author</label><input id="m-author">
+      <label>source</label><input id="m-source" placeholder="LRB 48/9">
+      <label>date</label><input id="m-date" placeholder="21 May 2026">
+    </div>
+    <nav id="pages"></nav>
+    <div class="help">
+      <table>
+        <tr><td>drag</td><td>draw a region (drag inside: move, edges: resize)</td></tr>
+        <tr><td>n / p</td><td>next / previous page</td></tr>
+        <tr><td>t or dbl-click</td><td>cycle type body → heading → meta → skip</td></tr>
+        <tr><td>1 2 3 4</td><td>set type directly</td></tr>
+        <tr><td>[ / ]</td><td>move region earlier / later in reading order</td></tr>
+        <tr><td>x / ⌫</td><td>delete region</td></tr>
+        <tr><td>u</td><td>cycle region rotation +90° (far page of a folded spread)</td></tr>
+        <tr><td>d</td><td>re-detect proposals (replaces boxes)</td></tr>
+        <tr><td>r</td><td>rotate page 90° CW</td></tr>
+        <tr><td>esc</td><td>deselect</td></tr>
+      </table>
+      <p style="margin-top:8px">Boxes are the OCR reading order — number badges show the sequence. Draw them a touch loose; tight edges clip glyphs.</p>
+    </div>
+  </aside>
+  <main>
+    <div id="toolbar">
+      <span class="title" id="pagetitle">—</span>
+      <span class="spacer"></span>
+      <span class="legend">
+        <span><i style="background:var(--c-body)"></i>body</span>
+        <span><i style="background:var(--c-heading)"></i>heading</span>
+        <span><i style="background:var(--c-meta)"></i>meta</span>
+        <span><i style="background:var(--c-skip)"></i>skip</span>
+      </span>
+      <button id="b-detect" title="d">detect</button>
+      <button id="b-rotate" title="r">rotate ⟳</button>
+      <div id="savedot" title="saved"></div>
+    </div>
+    <div id="stage"><canvas id="cv"></canvas></div>
+  </main>
+</div>
+
+<script>
+const TYPES = ["body", "heading", "meta", "skip"];
+const COLORS = { body: "#4f8ef7", heading: "#f5a524", meta: "#b47aea", skip: "#7b828c" };
+const HANDLE = 7, EDGE = 8;
+
+let project = null;
+let cur = 0, sel = -1, drag = null, hover = -1;
+let img = new Image(), imgV = Date.now(), imgReady = false;
+let saveTimer = null;
+
+const $ = id => document.getElementById(id);
+const cv = $("cv"), ctx = cv.getContext("2d");
+
+function page() { return project.pages[cur]; }
+function regions() { return page().regions; }
+
+// ---------- data ----------
+async function api(path, body) {
+  const res = await fetch(path, body ? { method: "POST", body: JSON.stringify(body) } : {});
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.error || res.status);
+  return data;
+}
+
+async function load() {
+  project = await api("/api/project");
+  $("projname").textContent = project.name;
+  for (const k of ["title", "author", "source", "date"])
+    $("m-" + k).value = project.meta[k] || "";
+  cur = Math.min(cur, project.pages.length - 1);
+  renderPageList(); loadImage();
+}
+
+function markDirty() {
+  $("savedot").className = "saving";
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(async () => {
+    try {
+      await api(`/api/page/${page().id}/regions`, { regions: regions() });
+      $("savedot").className = "";
+    } catch (e) { $("savedot").className = "error"; console.error(e); }
+  }, 350);
+  renderPageList();
+}
+
+async function saveMeta() {
+  const meta = {};
+  for (const k of ["title", "author", "source", "date"]) meta[k] = $("m-" + k).value;
+  try { await api("/api/meta", meta); $("savedot").className = ""; }
+  catch (e) { $("savedot").className = "error"; }
+}
+for (const k of ["title", "author", "source", "date"])
+  $("m-" + k).addEventListener("change", saveMeta);
+
+// ---------- page nav ----------
+function renderPageList() {
+  const nav = $("pages"); nav.innerHTML = "";
+  project.pages.forEach((p, i) => {
+    const div = document.createElement("div");
+    div.className = "pageitem" + (i === cur ? " cur" : "");
+    const counts = {};
+    for (const r of p.regions) counts[r.type] = (counts[r.type] || 0) + 1;
+    const kinds = Object.entries(counts).map(([k, v]) => `${v}${k[0]}`).join(" ");
+    div.innerHTML = `<span>${p.id}</span><span class="kinds">${p.regions.length ? kinds : '<span class="warn">unannotated</span>'}</span>`;
+    div.onclick = () => { cur = i; sel = -1; renderPageList(); loadImage(); };
+    nav.appendChild(div);
+  });
+  $("pagetitle").textContent = `${page().id}  (${cur + 1}/${project.pages.length})`;
+}
+
+function loadImage() {
+  imgReady = false;
+  img = new Image();
+  img.onload = () => { imgReady = true; fit(); draw(); };
+  img.src = `/img/${page().id}.jpg?v=${imgV}`;
+}
+
+// ---------- canvas ----------
+function fit() {
+  const stage = $("stage");
+  const maxW = stage.clientWidth - 28;
+  const scale = maxW / img.naturalWidth;
+  const w = Math.round(img.naturalWidth * scale), h = Math.round(img.naturalHeight * scale);
+  const dpr = window.devicePixelRatio || 1;
+  cv.style.width = w + "px"; cv.style.height = h + "px";
+  cv.width = w * dpr; cv.height = h * dpr;
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  cv._w = w; cv._h = h;
+}
+window.addEventListener("resize", () => { if (imgReady) { fit(); draw(); } });
+
+function draw() {
+  if (!imgReady) return;
+  ctx.clearRect(0, 0, cv._w, cv._h);
+  ctx.drawImage(img, 0, 0, cv._w, cv._h);
+  regions().forEach((r, i) => {
+    const x = r.x * cv._w, y = r.y * cv._h, w = r.w * cv._w, h = r.h * cv._h;
+    const c = COLORS[r.type] || COLORS.body;
+    ctx.save();
+    ctx.strokeStyle = c;
+    ctx.lineWidth = i === sel ? 2.5 : 1.5;
+    if (r.type === "skip") ctx.setLineDash([6, 5]);
+    ctx.fillStyle = c + (i === sel ? "30" : i === hover ? "22" : "12");
+    ctx.fillRect(x, y, w, h);
+    ctx.strokeRect(x, y, w, h);
+    ctx.setLineDash([]);
+    // order badge
+    const label = `${i + 1} ${r.type}${r.rot ? ` ⟳${r.rot * 90}°` : ""}${r.label ? ` · ${r.label}` : ""}`;
+    ctx.font = "600 11px -apple-system, sans-serif";
+    const tw = ctx.measureText(label).width;
+    ctx.fillStyle = c;
+    ctx.beginPath(); ctx.roundRect(x, y - 18 < 0 ? y + 2 : y - 18, tw + 12, 16, 4); ctx.fill();
+    ctx.fillStyle = "#0d1117";
+    ctx.fillText(label, x + 6, (y - 18 < 0 ? y + 2 : y - 18) + 11.5);
+    // handles
+    if (i === sel) {
+      ctx.fillStyle = "#fff";
+      for (const [hx, hy] of handlePoints(x, y, w, h)) {
+        ctx.fillRect(hx - HANDLE / 2, hy - HANDLE / 2, HANDLE, HANDLE);
+      }
+    }
+    ctx.restore();
+  });
+}
+
+function handlePoints(x, y, w, h) {
+  return [[x, y], [x + w / 2, y], [x + w, y], [x, y + h / 2], [x + w, y + h / 2], [x, y + h], [x + w / 2, y + h], [x + w, y + h]];
+}
+
+function pos(e) {
+  const rect = cv.getBoundingClientRect();
+  return [e.clientX - rect.left, e.clientY - rect.top];
+}
+
+function hitTest(px, py) {
+  const rs = regions();
+  for (let i = rs.length - 1; i >= 0; i--) {
+    const r = rs[i];
+    const x = r.x * cv._w, y = r.y * cv._h, w = r.w * cv._w, h = r.h * cv._h;
+    if (i === sel) {
+      const hps = handlePoints(x, y, w, h);
+      const names = ["nw", "n", "ne", "w", "e", "sw", "s", "se"];
+      for (let j = 0; j < hps.length; j++) {
+        if (Math.abs(px - hps[j][0]) <= EDGE && Math.abs(py - hps[j][1]) <= EDGE)
+          return { i, mode: "resize", handle: names[j] };
+      }
+    }
+    if (px >= x - EDGE && px <= x + w + EDGE && py >= y - EDGE && py <= y + h + EDGE) {
+      const nearL = Math.abs(px - x) <= EDGE, nearR = Math.abs(px - (x + w)) <= EDGE;
+      const nearT = Math.abs(py - y) <= EDGE, nearB = Math.abs(py - (y + h)) <= EDGE;
+      if (nearL || nearR || nearT || nearB) {
+        const handle = (nearT ? "n" : nearB ? "s" : "") + (nearL ? "w" : nearR ? "e" : "");
+        return { i, mode: "resize", handle };
+      }
+      if (px >= x && px <= x + w && py >= y && py <= y + h) return { i, mode: "move" };
+    }
+  }
+  return null;
+}
+
+cv.addEventListener("pointerdown", e => {
+  if (!imgReady) return;
+  cv.setPointerCapture(e.pointerId);
+  const [px, py] = pos(e);
+  const hit = hitTest(px, py);
+  if (hit) {
+    sel = hit.i;
+    const r = regions()[sel];
+    drag = { mode: hit.mode, handle: hit.handle, px, py, orig: { ...r } };
+  } else {
+    const nr = { id: "u" + Math.random().toString(36).slice(2, 7), x: px / cv._w, y: py / cv._h, w: 0, h: 0, type: "body" };
+    regions().push(nr);
+    sel = regions().length - 1;
+    drag = { mode: "draw", px, py, orig: { ...nr } };
+  }
+  draw();
+});
+
+cv.addEventListener("pointermove", e => {
+  if (!imgReady) return;
+  const [px, py] = pos(e);
+  if (!drag) {
+    const hit = hitTest(px, py);
+    const h2 = hit ? (hit.mode === "move" ? "move" : hit.handle + "-resize") : "crosshair";
+    cv.style.cursor = h2 === "move" ? "move" : h2;
+    if ((hit ? hit.i : -1) !== hover) { hover = hit ? hit.i : -1; draw(); }
+    return;
+  }
+  const r = regions()[sel], o = drag.orig;
+  const dx = (px - drag.px) / cv._w, dy = (py - drag.py) / cv._h;
+  if (drag.mode === "move") {
+    r.x = Math.min(Math.max(0, o.x + dx), 1 - o.w); r.y = Math.min(Math.max(0, o.y + dy), 1 - o.h);
+  } else if (drag.mode === "draw") {
+    r.x = Math.min(o.x, o.x + dx); r.y = Math.min(o.y, o.y + dy);
+    r.w = Math.abs(dx); r.h = Math.abs(dy);
+  } else {
+    let x0 = o.x, y0 = o.y, x1 = o.x + o.w, y1 = o.y + o.h;
+    if (drag.handle.includes("w")) x0 += dx;
+    if (drag.handle.includes("e")) x1 += dx;
+    if (drag.handle.includes("n")) y0 += dy;
+    if (drag.handle.includes("s")) y1 += dy;
+    r.x = Math.min(x0, x1); r.y = Math.min(y0, y1);
+    r.w = Math.abs(x1 - x0); r.h = Math.abs(y1 - y0);
+  }
+  clamp(r); draw();
+});
+
+cv.addEventListener("pointerup", () => {
+  if (!drag) return;
+  const r = regions()[sel];
+  if (drag.mode === "draw" && (r.w < 0.01 || r.h < 0.01)) {
+    regions().pop(); sel = -1;   // too small: treat as a click
+  }
+  drag = null; markDirty(); draw();
+});
+
+cv.addEventListener("dblclick", e => {
+  const hit = hitTest(...pos(e));
+  if (hit) { sel = hit.i; cycleType(); }
+});
+
+function clamp(r) {
+  r.x = Math.max(0, Math.min(r.x, 1)); r.y = Math.max(0, Math.min(r.y, 1));
+  r.w = Math.min(r.w, 1 - r.x); r.h = Math.min(r.h, 1 - r.y);
+}
+
+function cycleType() {
+  if (sel < 0) return;
+  const r = regions()[sel];
+  r.type = TYPES[(TYPES.indexOf(r.type) + 1) % TYPES.length];
+  markDirty(); draw();
+}
+
+// ---------- actions ----------
+async function rotate() {
+  $("savedot").className = "saving";
+  try {
+    const p = await api(`/api/page/${page().id}/rotate`, { turns: 1 });
+    project.pages[cur] = p; imgV = Date.now(); sel = -1;
+    $("savedot").className = ""; renderPageList(); loadImage();
+  } catch (e) { $("savedot").className = "error"; alert("rotate failed: " + e.message); }
+}
+
+async function detect() {
+  if (regions().length && !confirm("Replace current boxes with fresh proposals?")) return;
+  $("savedot").className = "saving"; $("b-detect").disabled = true;
+  try {
+    const p = await api(`/api/page/${page().id}/detect`, {});
+    project.pages[cur] = p; sel = -1;
+    $("savedot").className = ""; renderPageList(); draw();
+  } catch (e) { $("savedot").className = "error"; alert("detect failed: " + e.message); }
+  $("b-detect").disabled = false;
+}
+
+$("b-rotate").onclick = rotate;
+$("b-detect").onclick = detect;
+
+// ---------- keyboard ----------
+document.addEventListener("keydown", e => {
+  if (e.target.tagName === "INPUT" || e.metaKey || e.ctrlKey) return;
+  const k = e.key;
+  if (k === "n" || k === "ArrowRight") { if (cur < project.pages.length - 1) { cur++; sel = -1; renderPageList(); loadImage(); } }
+  else if (k === "p" || k === "ArrowLeft") { if (cur > 0) { cur--; sel = -1; renderPageList(); loadImage(); } }
+  else if (k === "t") cycleType();
+  else if (k >= "1" && k <= "4") { if (sel >= 0) { regions()[sel].type = TYPES[+k - 1]; markDirty(); draw(); } }
+  else if (k === "x" || k === "Backspace" || k === "Delete") {
+    if (sel >= 0) { regions().splice(sel, 1); sel = -1; markDirty(); draw(); }
+  }
+  else if (k === "[" || k === "]") {
+    if (sel >= 0) {
+      const j = k === "[" ? sel - 1 : sel + 1;
+      const rs = regions();
+      if (j >= 0 && j < rs.length) { [rs[sel], rs[j]] = [rs[j], rs[sel]]; sel = j; markDirty(); draw(); }
+    }
+  }
+  else if (k === "u") {
+    if (sel >= 0) {
+      const r = regions()[sel];
+      r.rot = ((r.rot || 0) + 1) % 4; if (!r.rot) delete r.rot;
+      delete r.flip; markDirty(); draw();
+    }
+  }
+  else if (k === "d") detect();
+  else if (k === "r") rotate();
+  else if (k === "Escape") { sel = -1; draw(); }
+  else return;
+  e.preventDefault();
+});
+
+load();
+</script>
