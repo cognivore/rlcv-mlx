@@ -339,12 +339,38 @@ cv.addEventListener("pointermove", e => {
   clamp(r); draw();
 });
 
+// Where a new box belongs in reading order for THIS page: headings, then
+// meta, then body columns left-to-right (top-to-bottom within a column),
+// then skips. A hand-drawn column slots in spatially instead of jumping to
+// the end of the global sequence.
+function readingIndex(nr) {
+  const rs = regions();
+  const rank = t => ({ heading: 0, meta: 1, body: 2, skip: 3 }[t] ?? 2);
+  const COL = 0.06;  // x within this = same column band
+  const before = (A, B) => {
+    const ra = rank(A.type), rb = rank(B.type);
+    if (ra !== rb) return ra < rb;
+    if (A.type === "heading" || A.type === "meta") {           // top→bottom
+      if (Math.abs(A.y - B.y) > 0.02) return A.y < B.y;
+      return A.x < B.x;
+    }
+    if (Math.abs(A.x - B.x) > COL) return A.x < B.x;           // column L→R
+    return A.y < B.y;                                          // within column
+  };
+  for (let j = 0; j < rs.length; j++) if (before(nr, rs[j])) return j;
+  return rs.length;
+}
+
 cv.addEventListener("pointerup", () => {
   if (panDrag) { panDrag = null; cv.style.cursor = spaceDown ? "grab" : "crosshair"; return; }
   if (!drag) return;
   const r = regions()[sel];
   if (drag.mode === "draw" && (r.w < 0.01 || r.h < 0.01)) {
     regions().pop(); sel = -1;   // too small: treat as a click
+  } else if (drag.mode === "draw") {
+    regions().pop();             // drawn at the array end — move to its slot
+    sel = readingIndex(r);
+    regions().splice(sel, 0, r);
   }
   drag = null; markDirty(); draw();
 });
