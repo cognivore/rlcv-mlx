@@ -214,6 +214,11 @@ function draw() {
   if (!imgReady) return;
   ctx.clearRect(0, 0, cv._w, cv._h);
   ctx.drawImage(img, 0, 0, cv._w, cv._h);
+  // number body regions 1..N in reading order (array order) so hand-drawn
+  // and detected columns are labelled the same way; headings/meta/skip keep
+  // their detector label.
+  let bodyN = 0;
+  const colNum = regions().map(r => (r.type === "body" ? ++bodyN : 0));
   regions().forEach((r, i) => {
     const x = r.x * cv._w, y = r.y * cv._h, w = r.w * cv._w, h = r.h * cv._h;
     const c = COLORS[r.type] || COLORS.body;
@@ -226,7 +231,8 @@ function draw() {
     ctx.strokeRect(x, y, w, h);
     ctx.setLineDash([]);
     // order badge
-    const label = `${i + 1} ${r.type}${r.rot ? ` ⟳${r.rot * 90}°` : ""}${r.label ? ` · ${r.label}` : ""}`;
+    const tag = r.type === "body" ? `column ${colNum[i]}` : r.label;
+    const label = `${i + 1} ${r.type}${r.rot ? ` ⟳${r.rot * 90}°` : ""}${tag ? ` · ${tag}` : ""}`;
     ctx.font = "600 11px -apple-system, sans-serif";
     const tw = ctx.measureText(label).width;
     ctx.fillStyle = c;
